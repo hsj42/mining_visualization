@@ -1,0 +1,90 @@
+package miner
+
+import (
+	"modul/types"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type MinerInfo struct {
+	Class       types.MinerType
+	ID          atomic.Int64
+	Energy      types.Energy
+	Coin        types.Coin
+	CreditPrice types.Coin
+	PaidAmount  types.Coin
+	isPaid      bool
+	WorkDelay   int64
+	TotalMined  atomic.Int64
+	CreateTime  time.Time
+}
+
+func NewMiner(m types.MinerType) *MinerInfo {
+	miner := MinerInfo{
+		Class:       m,
+		Energy:      m.GetEnergy(),
+		Coin:        m.GetCoin(),
+		CreditPrice: m.GetCreditPrice(),
+		isPaid:      false,
+		WorkDelay:   m.GetWorkDelay(),
+		CreateTime:  time.Now(),
+	}
+
+	miner.ID.Store(m.GetNextId())
+	return &miner
+}
+
+type MinerCondition struct {
+	PauseHandler <-chan struct{}
+	StartHandler <-chan struct{}
+	StopHandler  <-chan struct{}
+	WaitWEHand   <-chan struct{} //эти каналы я принимаю из сигнала хендлеров и записываю в эти каналы
+
+	PauseMine      chan struct{}
+	StartMine      chan struct{}
+	StopMine       chan struct{}
+	WaitEnergyMine chan struct{}
+
+	isPaused  atomic.Bool
+	isStopped atomic.Bool
+	isDone    atomic.Bool
+
+	EnergyCheckInterval time.Duration
+	IsPaused            bool
+	mtx                 sync.RWMutex
+}
+
+func NewMinerCondition() *MinerCondition {
+	return &MinerCondition{
+		PauseMine:      make(chan struct{}),
+		StartMine:      make(chan struct{}),
+		StopMine:       make(chan struct{}),
+		WaitEnergyMine: make(chan struct{}, 100),
+		IsPaused:       false,
+		mtx:            sync.RWMutex{},
+	}
+}
+
+type Company interface {
+	GetAllMiner() map[int64]*MinerInfo
+	GetTotalEnergy() types.Energy
+	AddCoinToMinerStore(types.Coin)
+	AddEnergy(int64)
+}
+
+type MinerWork struct {
+	company        Company
+	minerCondition *MinerCondition
+	mtx            sync.RWMutex
+	NeedEnergyFlag atomic.Bool
+}
+
+func NewMinerWork(company Company) *MinerWork {
+	return &MinerWork{
+		company:        company,
+		minerCondition: NewMinerCondition(),
+		mtx:            sync.RWMutex{},
+		NeedEnergyFlag: atomic.Bool{},
+	}
+}
