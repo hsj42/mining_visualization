@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-func (m *MinerWork) MonitorEnergy(ctx context.Context, miner *MinerInfo, weEnergy <-chan struct{}) bool {
+func (m *MinerWork) MonitorEnergy(ctx context.Context, miner *MinerInfo, weEnergy <-chan struct{}) error {
 	if m.company.GetTotalEnergy() >= miner.Class.GetEnergy() {
-		return true
+		return nil
 	}
 
 	m.NeedEnergyFlag.Store(true)
@@ -20,13 +20,13 @@ func (m *MinerWork) MonitorEnergy(ctx context.Context, miner *MinerInfo, weEnerg
 	case <-weEnergy:
 		log.Printf("miner: %s N: %v got energy", miner.Class, miner.ID.Load())
 		m.NeedEnergyFlag.Store(false)
-		return true
+		return nil
 
 	case <-time.After(30 * time.Minute):
 		log.Println("energy wait timeout")
-		return false
+		return ErrNeedEnergy
 	case <-ctx.Done():
-		return false
+		return ctx.Err()
 	}
 }
 
@@ -85,7 +85,7 @@ func (m *MinerWork) run(
 			return
 
 		default:
-			if !m.MonitorEnergy(ctx, miner, WEmine) {
+			if err := m.MonitorEnergy(ctx, miner, WEmine); err != nil {
 				return
 			}
 		}
@@ -115,7 +115,7 @@ func (m *MinerWork) run(
 
 				log.Printf("miner: %s N: %v complete mined %v coin \n", miner.Class, miner.ID.Load(), miner.Coin)
 
-				if !m.MonitorEnergy(ctx, miner, WEmine) {
+				if err := m.MonitorEnergy(ctx, miner, WEmine); err != nil {
 					return
 				} else {
 					m.company.AddEnergy(-int64(miner.Class.GetEnergy()))
@@ -169,8 +169,8 @@ func (a *MinerWork) MinerPool(ctx context.Context, pause, start, stop, WEenergy 
 			return nil, nil
 		}
 
-		if !a.MonitorEnergy(ctx, miner, WEenergy) {
-			return nil, ErrNeedEnergy
+		if err := a.MonitorEnergy(ctx, miner, WEenergy); err != nil {
+			return nil, err
 		}
 
 		go a.run(ctx, miner, coinTransferPoint)
