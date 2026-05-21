@@ -27,4 +27,3 @@ func PrintItemDone(item ItemType) {
 func PrintErrItemHistory(item ItemType) {
 	fmt.Printf("this item is already added to history")
 }
-

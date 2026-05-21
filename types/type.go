@@ -1,12 +1,20 @@
 package types
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+)
 
 type (
 	MinerType string
 	Coin      int64
 	Energy    int64
 )
+
+var ValidMinerTypes = map[MinerType]bool{
+	SmallMiner:  true,
+	NormalMiner: true,
+	StrongMiner: true,
+}
 
 const (
 	SmallMiner  MinerType = "small_miner"

@@ -10,12 +10,12 @@ import (
 
 type StoreOperator interface {
 	AddCoins(coin types.Coin)
-	GetStatus() bool
+	GetStatuses() bool
 }
 
 var (
-	DontHaveMinerByType = errors.New("dont have miners for this type")
-	ZeroRemoveValue     = errors.New("you cant remove zero miners")
+	ErrDontHaveMinerByType = errors.New("dont have miners for this type")
+	ErrZeroRemoveValue     = errors.New("you cant remove zero miners")
 )
 
 type CompanyInfo struct {

@@ -27,9 +27,13 @@ func (q *CompanyInfo) GetTotalCoin() types.Coin {
 	return types.Coin(q.TotalCoin.Load())
 }
 
-func (q *CompanyInfo) AddEnergy(energy int64) {
-	q.TotalEnergy.Add(energy)
+func (q *CompanyInfo) AddEnergy(energy types.Energy) {
+	q.TotalEnergy.Add(int64(energy))
 	log.Println("energy added")
+}
+
+func (q *CompanyInfo) SpendEnergy(energy types.Energy) {
+	q.TotalEnergy.Add(-int64(energy))
 }
 
 func (q *CompanyInfo) AddCoin(coin types.Coin) {
@@ -91,8 +95,8 @@ func (q *CompanyInfo) RemoveAllMinersBytype(minerType types.MinerType) (int, err
 	}
 
 	if removed == 0 {
-		log.Println(DontHaveMinerByType)
-		return 0, DontHaveMinerByType
+		log.Println(ErrDontHaveMinerByType)
+		return 0, ErrDontHaveMinerByType
 	}
 
 	for _, id := range minersForRemoved {
@@ -106,8 +110,8 @@ func (q *CompanyInfo) RemoveMinerBYType(minerType types.MinerType, count int) (i
 	q.mtx.Lock()
 	defer q.mtx.Unlock()
 	if count <= 0 {
-		log.Println(ZeroRemoveValue)
-		return 0, ZeroRemoveValue
+		log.Println(ErrZeroRemoveValue)
+		return 0, ErrZeroRemoveValue
 	}
 
 	var MinersForRemove []int64
@@ -123,8 +127,8 @@ func (q *CompanyInfo) RemoveMinerBYType(minerType types.MinerType, count int) (i
 	}
 
 	if removed == 0 {
-		log.Println(DontHaveMinerByType)
-		return 0, DontHaveMinerByType
+		log.Println(ErrDontHaveMinerByType)
+		return 0, ErrDontHaveMinerByType
 	}
 
 	for _, id := range MinersForRemove {

@@ -4,5 +4,6 @@ import "errors"
 
 var (
 	ErrNotEnoughMiners = errors.New("error, not enough miners")
-	ErrNeedEnergy      = errors.New("error, need energy timeout")
+	ErrEnergyTimeout   = errors.New("error, wait energy timeout")
+	ErrNeedEnergy      = errors.New("error, need energy")
 )

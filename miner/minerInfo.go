@@ -53,9 +53,16 @@ type MinerCondition struct {
 	EnergyCheckInterval time.Duration
 	IsPaused            bool
 	mtx                 sync.RWMutex
+	startOnce           sync.Once
+
+	mu   sync.Mutex
+	cond *sync.Cond
 }
 
 func NewMinerCondition() *MinerCondition {
+	mu := sync.Mutex{}
+	cond := sync.NewCond(&mu)
+
 	return &MinerCondition{
 		PauseMine:      make(chan struct{}),
 		StartMine:      make(chan struct{}),
@@ -63,6 +70,8 @@ func NewMinerCondition() *MinerCondition {
 		WaitEnergyMine: make(chan struct{}, 100),
 		IsPaused:       false,
 		mtx:            sync.RWMutex{},
+		startOnce:      sync.Once{},
+		cond:           cond,
 	}
 }
 
@@ -70,12 +79,12 @@ type Company interface {
 	GetAllMiner() map[int64]*MinerInfo
 	GetTotalEnergy() types.Energy
 	AddCoinToMinerStore(types.Coin)
-	AddEnergy(int64)
+	SpendEnergy(types.Energy)
 }
 
 type MinerWork struct {
 	company        Company
-	minerCondition *MinerCondition
+	MinerCondition *MinerCondition
 	mtx            sync.RWMutex
 	NeedEnergyFlag atomic.Bool
 }
@@ -83,7 +92,7 @@ type MinerWork struct {
 func NewMinerWork(company Company) *MinerWork {
 	return &MinerWork{
 		company:        company,
-		minerCondition: NewMinerCondition(),
+		MinerCondition: NewMinerCondition(),
 		mtx:            sync.RWMutex{},
 		NeedEnergyFlag: atomic.Bool{},
 	}
