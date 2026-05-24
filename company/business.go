@@ -1,6 +1,7 @@
 package company
 
 import (
+	"fmt"
 	"log"
 	"modul/miner"
 	"modul/types"
@@ -34,6 +35,7 @@ func (q *CompanyInfo) AddEnergy(energy types.Energy) {
 
 func (q *CompanyInfo) SpendEnergy(energy types.Energy) {
 	q.TotalEnergy.Add(-int64(energy))
+	log.Println("energy spended")
 }
 
 func (q *CompanyInfo) AddCoin(coin types.Coin) {
@@ -43,6 +45,18 @@ func (q *CompanyInfo) AddCoin(coin types.Coin) {
 
 func (q *CompanyInfo) SpendCoin(coin types.Coin) {
 	q.TotalCoin.Add(-int64(coin))
+}
+
+func (q *CompanyInfo) BuyEnergy(energy types.Energy) error {
+	if q.GetTotalCoin() < types.Coin(energy) {
+		dto := fmt.Errorf("you dont have coins for buy as much energy, coins: %v, you want %v energy", q.GetTotalCoin(), energy)
+		return dto
+	}
+
+	q.SpendCoin(types.Coin(energy))
+	q.AddEnergy(energy)
+
+	return nil
 }
 
 func (q *CompanyInfo) AddMiner(m *miner.MinerInfo) {

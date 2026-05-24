@@ -25,6 +25,8 @@ var (
 	ErrSSEnotSupported     = errors.New("failed connect to sse")
 	ErrAlreadyPaused       = errors.New("mining already paused")
 	ErrAlreadyStart        = errors.New("mining already started")
+	ErrAlreadyStopped      = errors.New("mining already stopped")
+	ErrClientDisconnected  = errors.New("client disconnect")
 )
 
 type ES struct {
@@ -57,6 +59,8 @@ var ErrorStatuses = map[error]int{
 	ErrSSEnotSupported:              http.StatusInternalServerError,
 	ErrAlreadyPaused:                http.StatusConflict,
 	ErrAlreadyStart:                 http.StatusConflict,
+	ErrClientDisconnected:           http.StatusNoContent,
+	ErrAlreadyStopped:               http.StatusConflict,
 }
 
 func GetHTTPStatus(err error, defaultStatus int) int {

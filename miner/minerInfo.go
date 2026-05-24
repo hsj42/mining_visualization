@@ -46,12 +46,10 @@ type MinerCondition struct {
 	StopMine       chan struct{}
 	WaitEnergyMine chan struct{}
 
-	isPaused  atomic.Bool
-	isStopped atomic.Bool
-	isDone    atomic.Bool
-
+	IsPaused            atomic.Bool
+	IsStopped           atomic.Bool
+	IsDone              atomic.Bool
 	EnergyCheckInterval time.Duration
-	IsPaused            bool
 	mtx                 sync.RWMutex
 	startOnce           sync.Once
 
@@ -68,10 +66,12 @@ func NewMinerCondition() *MinerCondition {
 		StartMine:      make(chan struct{}),
 		StopMine:       make(chan struct{}),
 		WaitEnergyMine: make(chan struct{}, 100),
-		IsPaused:       false,
 		mtx:            sync.RWMutex{},
 		startOnce:      sync.Once{},
 		cond:           cond,
+		IsPaused:       atomic.Bool{},
+		IsStopped:      atomic.Bool{},
+		IsDone:         atomic.Bool{},
 	}
 }
 

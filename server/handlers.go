@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"modul/equipment"
 	"modul/types"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -60,7 +63,15 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	a.active.Store(true)
 	a.startTime = time.Now()
+
+	a.writeCtx, a.writeCtxCancel = context.WithCancel(a.ctx)
+	defer a.writeCtxCancel()
+
+	miningCtx, miningCancel := context.WithCancel(a.writeCtx)
+	a.miningCancel = miningCancel
+
 	if len(a.Company.GetAllMiner()) == 0 {
 		log.Println(ErrZeroMiners)
 		SendError(w, ErrZeroMiners, http.StatusNotFound)
@@ -68,14 +79,14 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 	}
 
 	miningResult, err := a.Miners.MinerPool(
-		a.ctx,
+		miningCtx,
 		a.mControlla.pauseChan,
 		a.mControlla.startChan,
 		a.mControlla.stopChan,
 		a.mControlla.SendEnergyChan)
 
 	if err != nil {
-		log.Println(w, err, http.StatusBadRequest)
+		log.Println(err)
 		SendError(w, err, http.StatusBadRequest)
 		return
 	}
@@ -99,121 +110,45 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.SendProgressEvent(w, "start",
-		MiningUpdateDto{
-			Message:     "Mining started!",
-			TotalMiners: int64(len(a.Company.GetAllMiner())),
-			TotalCoin:   int64(a.Company.GetTotalCoin()),
-			TotalEnergy: int64(a.Company.GetTotalEnergy()),
-			StartTime:   a.startTime,
-		}, flusher)
+	a.SendProgressEvent(w, "start", MiningUpdateDto{
+		Message:     "Mining started!",
+		TotalMiners: int64(len(a.Company.GetAllMiner())),
+		TotalCoin:   int64(a.Company.GetTotalCoin()),
+		TotalEnergy: int64(a.Company.GetTotalEnergy()),
+		StartTime:   a.startTime,
+	}, flusher)
 
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
-
 	for {
 		select {
-		case <-a.mControlla.stopsse:
-			a.SendEvent(w, "stop", "received stop signal", flusher)
-			return
-
 		case <-r.Context().Done():
-			log.Println("client disconnected :/")
+			log.Println("client disconnected")
+			a.SendEvent(w, "disconnect", "client disconnected", flusher)
 			return
 
-		case <-a.mControlla.pausesse:
-			a.SendEvent(w, "pause", "mining paused", flusher)
-			select {
-			case <-a.mControlla.startsse:
-				a.SendEvent(w, "start", "mining unpaused", flusher)
+		case <-a.writeCtx.Done():
+			log.Println("write ctx canceling")
+			return
 
-			case <-a.mControlla.stopsse:
-				a.SendEvent(w, "stop", "received stop signal", flusher)
-				return
-
-			case <-time.After(1 * time.Hour):
-				log.Println("after 1 hour all miners sleep.....end work")
-				a.SendEvent(w, "timeout", "after 1 hour all miners sleep.....end work", flusher)
-				return
-			}
+		case <-a.ctx.Done():
+			log.Println("app ctx cancelling")
+			return
 
 		case <-ticker.C:
-			if a.Miners.NeedEnergyFlag.Load() {
-				a.SendEvent(w, "pause", "wait energy", flusher)
-
-				for {
-					if !a.Miners.NeedEnergyFlag.Load() {
-						a.SendEvent(w, "start", "energy received", flusher)
-						break
-					}
-
-					select {
-					case <-a.ctx.Done():
-						return
-
-					case <-time.After(200 * time.Millisecond):
-						if a.Equipment.GetStatuses() {
-							dto := MiningUpdateDto{
-								Message:     "game completed",
-								TotalMiners: int64(len(a.Company.GetAllMiner())),
-								TotalEnergy: int64(a.Company.GetTotalEnergy()),
-								TotalCoin:   int64(a.Company.GetTotalCoin()),
-								StartTime:   a.startTime,
-								TimeNow:     time.Now().String(),
-							}
-							a.SendProgressEvent(w, "complete", dto, flusher)
-							return
-						}
-
-					case <-a.mControlla.stopsse:
-						a.SendEvent(w, "stop", "mining stopped", flusher)
-						return
-
-					case <-a.mControlla.pausesse:
-						a.SendEvent(w, "pause", "mining paused", flusher)
-						select {
-						case <-a.mControlla.startsse:
-							a.SendEvent(w, "start", "mining unpaused", flusher)
-							break
-
-						case <-a.mControlla.stopsse:
-							a.SendEvent(w, "stop", "mining stopped", flusher)
-							return
-
-						case <-a.ctx.Done():
-							return
-
-						case <-time.After(1 * time.Hour):
-							a.SendEvent(w, "timeout", "after 1 hour miners is paused, end work", flusher)
-							log.Println("after 1 hour miners is paused, end work")
-							return
-						}
-					}
-				}
-			}
-			/////////////
-
-			dto := MiningUpdateDto{
-				Message:     "miners worked",
-				TotalMiners: int64(len(a.Company.GetAllMiner())),
-				TotalEnergy: int64(a.Company.GetTotalEnergy()),
-				TotalCoin:   int64(a.Company.GetTotalCoin()),
-				StartTime:   a.startTime,
-				TimeNow:     time.Now().String(),
+			if a.Miners.MinerCondition.IsStopped.Load() {
+				return
 			}
 
-			log.Println(dto)
-			a.SendProgressEvent(w, "process", dto, flusher)
-			if a.Equipment.GetStatuses() {
-				dto := MiningUpdateDto{
-					Message:     "game completed",
-					TotalMiners: int64(len(a.Company.GetAllMiner())),
-					TotalEnergy: int64(a.Company.GetTotalEnergy()),
-					TotalCoin:   int64(a.Company.GetTotalCoin()),
-					StartTime:   a.startTime,
-					TimeNow:     time.Now().String(),
-				}
-				a.SendProgressEvent(w, "complete", dto, flusher)
+			if !a.pauseSse(w, flusher, r.Context()) {
+				return
+			}
+
+			if !a.energyWaitSse(w, r.Context(), flusher) {
+				return
+			}
+
+			if !a.miningTickerProgress(w, flusher) {
 				return
 			}
 		}
@@ -253,12 +188,6 @@ func (a *App) HandleBuyItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.Company.GetTotalCoin() < types.Coin(price) {
-		log.Println(equipment.ErrNeedMoney)
-		SendError(w, equipment.ErrNeedMoney, http.StatusBadRequest)
-		return
-	}
-
 	if err := a.Equipment.Buyitem(equipment.ItemType(item)); err != nil {
 		log.Println(err)
 		SendError(w, err, http.StatusBadRequest)
@@ -293,18 +222,176 @@ func (a *App) HandlePauseMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.Miners.MinerCondition.IsPaused {
+	if a.Miners.MinerCondition.IsPaused.Load() {
 		log.Println(ErrAlreadyPaused)
 		SendError(w, ErrAlreadyPaused, http.StatusConflict)
 		return
 	}
 
+	a.sendSignal(w, a.mControlla.pauseChan, "pause")
+}
+
+func (a *App) HandleStartMiners(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
+
+	if !a.Miners.MinerCondition.IsPaused.Load() {
+		log.Println(ErrAlreadyStart)
+		SendError(w, ErrAlreadyStart, http.StatusConflict)
+		return
+	}
+
+	a.sendSignal(w, a.mControlla.startChan, "start")
+}
+
+func (a *App) HandleStopMiners(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
+
+	if a.Miners.MinerCondition.IsStopped.Load() {
+		log.Println(ErrAlreadyStopped)
+		SendError(w, ErrAlreadyStopped, http.StatusConflict)
+		return
+	}
+
+	a.sendSignal(w, a.mControlla.stopChan, "stop")
+}
+
+func (a *App) HandleBuyEnergy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
+
+	value := r.URL.Query().Get("energy")
+	if value == "" {
+		log.Println(ErrZeroEnergy)
+		SendError(w, ErrZeroEnergy, http.StatusBadRequest)
+		return
+	}
+
+	energy, err := strconv.Atoi(value)
+	if err != nil {
+		log.Println(err)
+		SendError(w, err, http.StatusBadRequest)
+		return
+	}
+
+	a.moreMtx.Lock()
+	defer a.moreMtx.Unlock()
+
+	if ok := a.Company.BuyEnergy(types.Energy(energy)); ok != nil {
+		log.Println(ok)
+		SendError(w, ok, http.StatusBadRequest)
+		return
+	}
+
 	select {
-	case a.mControlla.pauseChan <- struct{}{}:
-		dto := controllerDto{
-			Message: "received pause signal",
-			start:   a.startTime,
-			now:     time.Since(a.startTime),
+	case a.mControlla.SendEnergyChan <- struct{}{}:
+		log.Println("energy signal sent")
+		dto := BuyEnergyDto{
+			Message: "energy succesfully purchased",
+			Coin:    int64(a.Company.GetTotalCoin()),
+			Energy:  int64(a.Company.GetTotalEnergy()),
+			Time:    time.Now(),
+		}
+
+		b, err := json.MarshalIndent(dto, "", "		")
+		if err != nil {
+			log.Println(err)
+			SendError(w, err, http.StatusInternalServerError)
+		}
+		log.Println(dto)
+		w.WriteHeader(http.StatusOK)
+		w.Write(b)
+
+	default:
+		log.Println(ErrChannelBlocked)
+		SendError(w, ErrChannelBlocked, http.StatusServiceUnavailable)
+	}
+}
+
+func (a *App) HandleProgrammStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
+
+	dto := AppRequestDto{
+		Message:     "mining info:",
+		Status:      a.active.Load(),
+		TotalMiners: int64(len(a.Company.GetAllMiner())),
+		TotalCoin:   int64(a.Company.GetTotalCoin()),
+		TotalEnergy: int64(a.Company.GetTotalEnergy()),
+		Start:       a.startTime,
+		Now:         time.Since(a.startTime).String(),
+	}
+
+	b, err := json.MarshalIndent(dto, "", "		")
+	if err != nil {
+		log.Println(err)
+		SendError(w, err, http.StatusInternalServerError)
+	}
+
+	log.Println(dto)
+	w.WriteHeader(http.StatusOK)
+	w.Write(b)
+}
+
+func (a *App) HandleDeleteMiners(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
+
+	minerTypePath := r.PathValue("type")
+	count := r.URL.Query().Get("count")
+
+	if count == "" {
+		log.Println(ErrDeleteMinersByCount)
+		SendError(w, ErrDeleteMinersByCount, http.StatusBadRequest)
+		return
+	}
+
+	var minerType types.MinerType
+
+	switch strings.ToLower(minerTypePath) {
+	case "small", "small_miner", "smallminer":
+		minerType = types.SmallMiner
+	case "normal", "normal_miner", "normalminer":
+		minerType = types.NormalMiner
+	case "strong", "strong_miner", "strongminer":
+		minerType = types.StrongMiner
+	default:
+		log.Println(ErrUndefinedMinerType)
+		SendError(w, ErrUndefinedMinerType, http.StatusNotFound)
+		return
+	}
+
+	if count == "all" {
+		removed, err := a.Company.RemoveAllMinersBytype(minerType)
+		if err != nil {
+			log.Println(err)
+			SendError(w, err, http.StatusNotFound)
+			return
+		}
+
+		totalMiners := a.Company.GetMinersByType(minerType)
+		dto := DeleteMinersDto{
+			Message:      fmt.Sprintf("complete delete all %v", minerType),
+			TotalMiners:  totalMiners,
+			MinersDelete: int64(removed),
+			Type:         minerType,
+			TIme:         time.Now(),
 		}
 
 		b, err := json.MarshalIndent(dto, "", "		")
@@ -314,35 +401,141 @@ func (a *App) HandlePauseMiners(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		log.Println(dto)
 		w.WriteHeader(http.StatusOK)
 		w.Write(b)
-
-	default:
-		log.Println(ErrChannelBlocked)
-		SendError(w, ErrChannelBlocked, http.StatusInternalServerError)
 		return
 	}
 
-	select {
-	case a.mControlla.pausesse <- struct{}{}:
-
-	default:
-		log.Println(ErrChannelBlocked)
-		SendError(w, ErrChannelBlocked, http.StatusInternalServerError)
+	minerCount, err := strconv.Atoi(count)
+	if err != nil {
+		log.Println(ErrAnotherQuerriesType)
+		SendError(w, ErrAnotherQuerriesType, http.StatusBadRequest)
 		return
 	}
+
+	if minerCount <= 0 {
+		log.Println(ErrZeroMiners)
+		SendError(w, ErrZeroMiners, http.StatusBadRequest)
+		return
+	}
+
+	removed, err := a.Company.RemoveMinerBYType(minerType, minerCount)
+	if err != nil {
+		log.Println(err)
+		SendError(w, err, http.StatusBadRequest)
+		return
+	}
+
+	dto := DeleteMinersDto{
+		Message:      fmt.Sprintf("complete delete %v, removed: %v miners", minerType, removed),
+		TotalMiners:  a.Company.GetMinersByType(minerType),
+		MinersDelete: int64(removed),
+		Type:         minerType,
+		TIme:         time.Now(),
+	}
+
+	b, err := json.MarshalIndent(dto, "", "		")
+	if err != nil {
+		log.Println(err)
+		SendError(w, err, http.StatusInternalServerError)
+		return
+	}
+
+	log.Println(dto)
+	w.WriteHeader(http.StatusOK)
+	w.Write(b)
 }
 
-func (a *App) HandleStartMiners(w http.ResponseWriter, r *http.Request) {}
+func (a *App) HandleGetRouter(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
 
-func (a *App) HandleStopMiners(w http.ResponseWriter, r *http.Request) {}
+	dto := a.GetAllRouters()
+	b, err := json.MarshalIndent(dto, "", "	")
+	if err != nil {
+		log.Println(err)
+		SendError(w, err, http.StatusInternalServerError)
+		return
+	}
 
-func (a *App) HandleProgrammStatus(w http.ResponseWriter, r *http.Request) {}
+	log.Println(dto)
+	w.WriteHeader(http.StatusOK)
+	w.Write(b)
+}
 
-func (a *App) HandleBuyEnergy(w http.ResponseWriter, r *http.Request) {}
+func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		log.Println(ErrFailedMethod)
+		SendError(w, ErrFailedMethod, http.StatusMethodNotAllowed)
+		return
+	}
 
-func (a *App) HandleDeleteMiners(w http.ResponseWriter, r *http.Request) {}
+	a.StartEnergyMtx.Lock()
+	defer a.StartEnergyMtx.Unlock()
+	if a.StartEnergy.Load() {
+		log.Println(ErrAlreadyMining)
+		SendError(w, ErrAlreadyMining, http.StatusConflict)
+		return
+	}
 
-func (a *App) HandleGetRouter(w http.ResponseWriter, r *http.Request) {}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Connection", "Keep-alive")
+	w.Header().Set("Cache-Controll", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("Access-Control-Allow-Origin", "http://localhost:1042")
 
-func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		log.Println(ErrSSEnotSupported)
+		SendError(w, ErrSSEnotSupported, http.StatusInternalServerError)
+		return
+	}
+
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	start := time.Now()
+	var addedEnergy int64
+
+	for i := 1; i <= 10; i++ {
+		select {
+		case <-r.Context().Done():
+			log.Println("client disconnected")
+			a.SendEvent(w, "disconnect", "client disconnected", flusher)
+			return
+
+		case <-a.ctx.Done():
+			return
+
+		case <-ticker.C:
+			if a.Miners.MinerCondition.IsStopped.Load() {
+				return
+			}
+			if !a.pauseSse(w, flusher, r.Context()) {
+				return
+			}
+			addedEnergy += 300
+			a.Company.AddEnergy(types.Energy(addedEnergy))
+
+			dto := PassiveMiningRequest{
+				Message:     fmt.Sprintf("massive miner added %d energy", addedEnergy),
+				AddedEnergy: addedEnergy,
+				TotalEnergy: int64(a.Company.GetTotalEnergy()),
+				Iteration:   int64(i),
+				Time:        time.Now(),
+			}
+
+			if i != 10 {
+				a.SendPassiveMiningRequest(w, "process", dto, flusher)
+			} else {
+				dto.Message = "last iteration before miner delete...."
+				dto.Worked = time.Since(start).String()
+				a.SendPassiveMiningRequest(w, "finish", dto, flusher)
+			}
+		}
+	}
+}

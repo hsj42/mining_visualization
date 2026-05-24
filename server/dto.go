@@ -30,7 +30,7 @@ type MiningUpdateDto struct {
 	TotalCoin   int64       `json:"coin_mined"`
 	TotalEnergy int64       `json:"total_energy"`
 	StartTime   time.Time   `json:"start"`
-	TimeNow     string      `json:"time_now"`
+	SessionTime string      `json:"session_time"`
 }
 
 type BuyItemRequestDto struct {
@@ -43,19 +43,19 @@ type BuyItemRequestDto struct {
 }
 
 type ControllerRequestDto struct {
-	Message   string        `json:"message"`
-	Start     time.Time     `json:"start_mining"`
-	Purchased time.Duration `json:"purchase_time"`
+	Message  string    `json:"message"`
+	Start    time.Time `json:"start_mining"`
+	Received string    `json:"received_time"`
 }
 
 type AppRequestDto struct {
-	Message     string        `json:"message"`
-	Status      bool          `json:"active"`
-	TotalMiners int64         `json:"total_miners"`
-	TotalCoin   int64         `json:"total_coin"`
-	TotalEnergy int64         `json:"total_energy"`
-	Start       time.Time     `json:"start_time"`
-	Now         time.Duration `json:"passed_time"`
+	Message     string    `json:"message"`
+	Status      bool      `json:"active"`
+	TotalMiners int64     `json:"total_miners"`
+	TotalCoin   int64     `json:"total_coin"`
+	TotalEnergy int64     `json:"total_energy"`
+	Start       time.Time `json:"start_time"`
+	Now         string    `json:"passed_time"`
 }
 
 type BuyEnergyDto struct {

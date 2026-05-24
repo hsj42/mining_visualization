@@ -43,7 +43,7 @@ func (a *App) SendEvent(w http.ResponseWriter, event string, message string, flu
 		TotalCoin:   int64(a.Company.GetTotalCoin()),
 		TotalEnergy: int64(a.Company.GetTotalEnergy()),
 		StartTime:   a.startTime,
-		TimeNow:     time.Since(a.startTime).String(),
+		SessionTime: time.Since(a.startTime).String(),
 	}
 
 	dataDto, err := json.Marshal(data)
@@ -94,7 +94,7 @@ func (a *App) GetAllRouters() []RouterDto {
 }
 
 func (a *App) SendPassiveMiningRequest(w http.ResponseWriter, event string, message PassiveMiningRequest, flusher http.Flusher) {
-	b, err := json.Marshal(message)
+	b, err := json.MarshalIndent(message, "", "		")
 	if err != nil {
 		log.Println("event: error, data: failed convert sse responce")
 		fmt.Fprintf(w, "event: error\n")
@@ -162,4 +162,204 @@ func (m *AddMinersDtoRequest) decodeJsonBodyByType(body io.Reader) error {
 		}
 	}
 	return nil
+}
+
+func (a *App) pauseSse(w http.ResponseWriter, flusher http.Flusher, userCtx context.Context) bool {
+	if !a.Miners.MinerCondition.IsPaused.Load() {
+		return true
+	}
+	a.active.Store(false)
+	a.SendEvent(w, "pause", "mining paused", flusher)
+
+	ticker := time.NewTicker(400 * time.Millisecond)
+	timer := time.NewTimer(30 * time.Minute)
+	defer ticker.Stop()
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-userCtx.Done():
+			log.Println("client disconnected")
+			a.SendEvent(w, "disconnect", "client disconnected", flusher)
+			return false
+
+		case <-a.writeCtx.Done():
+			return false
+
+		case <-timer.C:
+			log.Println("after 30 min mining is paused, end work")
+			a.SendEvent(w, "timeout", "after 30 min mining is paused, end work", flusher)
+			return false
+
+		case <-ticker.C:
+			if a.Miners.MinerCondition.IsStopped.Load() {
+				a.SendEvent(w, "stop", "mining stopped, end work", flusher)
+				return false
+			}
+
+			if a.mControlla.EnergyReceived.Load() {
+				a.SendEvent(w, "no_content", "energy purchased", flusher)
+			}
+
+			if a.Equipment.GetStatuses() {
+				completeDto := MiningUpdateDto{
+					Message:     "Game completed! All equipment purchased",
+					TotalMiners: int64(len(a.Company.GetAllMiner())),
+					TotalCoin:   int64(a.Company.GetTotalCoin()),
+					TotalEnergy: int64(a.Company.GetTotalEnergy()),
+					StartTime:   a.startTime,
+					SessionTime: time.Since(a.startTime).String(),
+				}
+
+				log.Println(completeDto)
+				a.SendProgressEvent(w, "complete", completeDto, flusher)
+				return false
+			}
+
+			if !a.Miners.MinerCondition.IsPaused.Load() {
+				a.SendEvent(w, "start", "mining unpaused", flusher)
+				a.active.Store(true)
+				return true
+			}
+		}
+	}
+}
+
+func (a *App) energyWaitSse(w http.ResponseWriter, userCtx context.Context, flusher http.Flusher) bool {
+	if !a.Miners.NeedEnergyFlag.Load() {
+		return true
+	}
+	a.active.Store(false)
+	a.SendEvent(w, "wait", "you need buy energy, mining paused", flusher)
+
+	ticker := time.NewTicker(400 * time.Millisecond)
+	timer := time.NewTimer(30 * time.Minute)
+	defer timer.Stop()
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-userCtx.Done():
+			log.Println("client disconnected")
+			a.SendEvent(w, "disconnect", "client disconnected", flusher)
+			return false
+
+		case <-a.writeCtx.Done():
+			return false
+
+		case <-timer.C:
+			log.Println("after 30 min mining is paused, end work")
+			a.SendEvent(w, "timeout", "after 30 min mining is paused, end work", flusher)
+			return false
+
+		case <-ticker.C:
+			if a.Miners.MinerCondition.IsPaused.Load() {
+				if !a.pauseSse(w, flusher, userCtx) {
+					return false
+				}
+			}
+
+			if a.Miners.MinerCondition.IsStopped.Load() {
+				a.SendEvent(w, "stopped", "mining stopped, end work", flusher)
+				return false
+			}
+
+			if a.Equipment.GetStatuses() {
+				completeDto := MiningUpdateDto{
+					Message:     "Game completed! All equipment purchased",
+					TotalMiners: int64(len(a.Company.GetAllMiner())),
+					TotalCoin:   int64(a.Company.GetTotalCoin()),
+					TotalEnergy: int64(a.Company.GetTotalEnergy()),
+					StartTime:   a.startTime,
+					SessionTime: time.Since(a.startTime).String(),
+				}
+
+				log.Println(completeDto)
+				a.SendProgressEvent(w, "complete", completeDto, flusher)
+				return false
+			}
+			if !a.Miners.NeedEnergyFlag.Load() {
+				a.SendEvent(w, "purchase", "energy purchased, mining unpaused", flusher)
+				a.active.Store(true)
+				return true
+			}
+		}
+
+	}
+}
+
+func (a *App) miningTickerProgress(w http.ResponseWriter, flusher http.Flusher) bool {
+	dto := MiningUpdateDto{
+		Message:     "miners worked",
+		TotalMiners: int64(len(a.Company.GetAllMiner())),
+		TotalCoin:   int64(a.Company.GetTotalCoin()),
+		TotalEnergy: int64(a.Company.GetTotalEnergy()),
+		StartTime:   a.startTime,
+		SessionTime: time.Since(a.startTime).String(),
+	}
+
+	log.Println(dto)
+	a.SendProgressEvent(w, "process", dto, flusher)
+
+	if a.Equipment.GetStatuses() {
+		completeDto := MiningUpdateDto{
+			Message:     "Game completed! All equipment purchased",
+			TotalMiners: int64(len(a.Company.GetAllMiner())),
+			TotalCoin:   int64(a.Company.GetTotalCoin()),
+			TotalEnergy: int64(a.Company.GetTotalEnergy()),
+			StartTime:   a.startTime,
+			SessionTime: time.Since(a.startTime).String(),
+		}
+
+		log.Println(completeDto)
+		a.SendProgressEvent(w, "complete", completeDto, flusher)
+		return false
+	}
+	return true
+}
+
+func (a *App) sendSignal(w http.ResponseWriter, c chan<- struct{}, signalType string) {
+	select {
+	case c <- struct{}{}:
+		responce := fmt.Sprintf("received %s signal", signalType)
+		log.Println(responce)
+		dto := ControllerRequestDto{
+			Message:  responce,
+			Start:    a.startTime,
+			Received: time.Since(a.startTime).String(),
+		}
+		b, err := json.MarshalIndent(dto, "", "		")
+		if err != nil {
+			log.Println(err)
+			SendError(w, err, http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write(b)
+
+	default:
+		log.Println(ErrChannelBlocked)
+		SendError(w, ErrChannelBlocked, http.StatusServiceUnavailable)
+	}
+}
+
+func (a *App) Stop() {
+	log.Println("shutting down application logic")
+
+	if a.miningCancel != nil {
+		log.Println("cancelling mining context")
+		a.miningCancel()
+
+		select {
+		case a.mControlla.stopChan <- struct{}{}:
+			log.Println("sent stop signal to miners")
+		default:
+			log.Println("miners stop channel if full")
+		}
+	}
+
+	if a.writeCtxCancel != nil {
+		log.Println("cancelling main context")
+		a.writeCtxCancel()
+	}
 }

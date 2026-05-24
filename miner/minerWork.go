@@ -165,8 +165,8 @@ func (a *MinerWork) MinerPool(ctx context.Context, pause, start, stop, WEenergy 
 
 	for _, miner := range miners {
 		a.MinerCondition.cond.L.Lock()
-		for a.MinerCondition.isPaused.Load() {
-			if a.MinerCondition.isStopped.Load() {
+		for a.MinerCondition.IsPaused.Load() {
+			if a.MinerCondition.IsStopped.Load() {
 				log.Println("miner pool stopped")
 				return nil, nil
 			}
@@ -174,11 +174,11 @@ func (a *MinerWork) MinerPool(ctx context.Context, pause, start, stop, WEenergy 
 		}
 		a.MinerCondition.cond.L.Unlock()
 
-		if a.MinerCondition.isStopped.Load() {
+		if a.MinerCondition.IsStopped.Load() {
 			log.Println("miner pool stopped")
 			return nil, nil
 		}
-		if a.MinerCondition.isDone.Load() {
+		if a.MinerCondition.IsDone.Load() {
 			return nil, nil
 		}
 
@@ -200,7 +200,7 @@ func (a *MinerWork) SignalDispatcher(ctx context.Context, transferPoint chan typ
 	for {
 		select {
 		case <-ctx.Done():
-			a.MinerCondition.isDone.Store(true)
+			a.MinerCondition.IsDone.Store(true)
 			return
 
 		case <-a.MinerCondition.PauseHandler:
@@ -208,7 +208,7 @@ func (a *MinerWork) SignalDispatcher(ctx context.Context, transferPoint chan typ
 			a.MinerCondition.mtx.Lock()
 			close(a.MinerCondition.PauseMine)
 			a.MinerCondition.PauseMine = make(chan struct{})
-			a.MinerCondition.isPaused.Store(true)
+			a.MinerCondition.IsPaused.Store(true)
 			a.MinerCondition.mtx.Unlock()
 
 		case <-a.MinerCondition.StartHandler:
@@ -216,7 +216,7 @@ func (a *MinerWork) SignalDispatcher(ctx context.Context, transferPoint chan typ
 			a.MinerCondition.mtx.Lock()
 			close(a.MinerCondition.StartMine)
 			a.MinerCondition.StartMine = make(chan struct{})
-			a.MinerCondition.isPaused.Store(false)
+			a.MinerCondition.IsPaused.Store(false)
 			a.MinerCondition.cond.Broadcast()
 			a.MinerCondition.mtx.Unlock()
 
@@ -225,7 +225,7 @@ func (a *MinerWork) SignalDispatcher(ctx context.Context, transferPoint chan typ
 			a.MinerCondition.mtx.Lock()
 			close(a.MinerCondition.StopMine)
 			a.MinerCondition.StopMine = make(chan struct{})
-			a.MinerCondition.isStopped.Store(true)
+			a.MinerCondition.IsStopped.Store(true)
 			a.MinerCondition.mtx.Unlock()
 			return
 
