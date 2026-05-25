@@ -131,37 +131,27 @@ func (m *MinerWork) run(
 					m.company.SpendEnergy(miner.Class.GetEnergy())
 				}
 
+				m.mtx.Lock()
 				if !miner.isPaid {
 					m.company.AddCoinToMinerStore(coinToBuyStation)
-
-					m.mtx.Lock()
 					miner.PaidAmount += coinToBuyStation
 
 					if miner.CreditPrice <= miner.PaidAmount {
 						miner.isPaid = true
 						log.Printf("miner: %s N: %v succesfully purchased, miner price: %v", miner.Class, miner.ID.Load(), miner.CreditPrice)
 					}
-					m.mtx.Unlock()
 				}
+				m.mtx.Unlock()
 			}
 		}
 	}
 }
 
-func (a *MinerWork) MinerPool(ctx context.Context, pause, start, stop, WEenergy chan struct{}) (*MinerResponce, error) {
-	a.MinerCondition.PauseHandler = pause
-	a.MinerCondition.StartHandler = start
-	a.MinerCondition.StopHandler = stop
-	a.MinerCondition.WaitWEHand = WEenergy
-
+func (a *MinerWork) MinerPool(ctx context.Context) (*MinerResponce, error) {
 	miners := a.company.GetAllMiner()
 	if len(miners) == 0 {
 		return nil, ErrNotEnoughMiners
 	}
-
-	coinTransferPoint := make(chan types.Coin, len(miners))
-
-	go a.SignalDispatcher(ctx, coinTransferPoint)
 
 	for _, miner := range miners {
 		a.MinerCondition.cond.L.Lock()
@@ -182,27 +172,21 @@ func (a *MinerWork) MinerPool(ctx context.Context, pause, start, stop, WEenergy 
 			return nil, nil
 		}
 
-		if err := a.MonitorEnergy(ctx, miner, WEenergy); err != nil {
+		if err := a.MonitorEnergy(ctx, miner, a.MinerCondition.WaitEnergyMine); err != nil {
 			return nil, err
 		}
 
-		go a.run(ctx, miner, coinTransferPoint)
+		go a.run(ctx, miner, a.coinTransferPoint)
 	}
 
 	return &MinerResponce{
-		CoinToBalance: coinTransferPoint,
+		CoinToBalance: a.coinTransferPoint,
 	}, nil
 }
 
-func (a *MinerWork) SignalDispatcher(ctx context.Context, transferPoint chan types.Coin) {
-	defer close(transferPoint)
-
+func (a *MinerWork) SignalDispatcher(ctx context.Context) {
 	for {
 		select {
-		case <-ctx.Done():
-			a.MinerCondition.IsDone.Store(true)
-			return
-
 		case <-a.MinerCondition.PauseHandler:
 			log.Println("received pause signal")
 			a.MinerCondition.mtx.Lock()
@@ -227,7 +211,6 @@ func (a *MinerWork) SignalDispatcher(ctx context.Context, transferPoint chan typ
 			a.MinerCondition.StopMine = make(chan struct{})
 			a.MinerCondition.IsStopped.Store(true)
 			a.MinerCondition.mtx.Unlock()
-			return
 
 		case <-a.MinerCondition.WaitWEHand:
 			log.Println("received waiting energy signal")

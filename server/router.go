@@ -15,4 +15,5 @@ func (a *App) RouterHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /mine/{type}", a.HandleDeleteMiners)
 	mux.HandleFunc("GET /mine/", a.HandleGetRouter)
 	mux.HandleFunc("POST /mine/bust", a.HandlestartEnergy)
+	mux.HandleFunc("GET /mine/info", a.HandleProgrammStatus)
 }

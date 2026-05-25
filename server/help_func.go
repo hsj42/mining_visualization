@@ -94,7 +94,7 @@ func (a *App) GetAllRouters() []RouterDto {
 }
 
 func (a *App) SendPassiveMiningRequest(w http.ResponseWriter, event string, message PassiveMiningRequest, flusher http.Flusher) {
-	b, err := json.MarshalIndent(message, "", "		")
+	b, err := json.Marshal(message)
 	if err != nil {
 		log.Println("event: error, data: failed convert sse responce")
 		fmt.Fprintf(w, "event: error\n")
@@ -103,9 +103,9 @@ func (a *App) SendPassiveMiningRequest(w http.ResponseWriter, event string, mess
 	}
 
 	data := string(b)
-	pp.Printf("event: %s, data: %s", event, data)
+	pp.Printf("event: %s, data: %v", event, message)
 	fmt.Fprintf(w, "event: %s\n", event)
-	fmt.Fprintf(w, "data: %s\n\n", data)
+	fmt.Fprintf(w, "data: %v\n\n", data)
 	flusher.Flush()
 }
 

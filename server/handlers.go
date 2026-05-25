@@ -50,7 +50,7 @@ func (a *App) HandleCreateMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fmt.Printf("%v\n", dto)
+	log.Println(dto)
 	w.WriteHeader(http.StatusCreated)
 	w.Write(b)
 
@@ -80,10 +80,7 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 
 	miningResult, err := a.Miners.MinerPool(
 		miningCtx,
-		a.mControlla.pauseChan,
-		a.mControlla.startChan,
-		a.mControlla.stopChan,
-		a.mControlla.SendEnergyChan)
+	)
 
 	if err != nil {
 		log.Println(err)
@@ -535,6 +532,7 @@ func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {
 				dto.Message = "last iteration before miner delete...."
 				dto.Worked = time.Since(start).String()
 				a.SendPassiveMiningRequest(w, "finish", dto, flusher)
+				return
 			}
 		}
 	}

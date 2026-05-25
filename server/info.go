@@ -62,7 +62,6 @@ type App struct {
 
 func NewApp(comp *company.CompanyInfo, mine *miner.MinerWork, store *equipment.Store) (*App, error) {
 	ctx, cancelCtx := context.WithCancel(context.Background())
-
 	app := &App{
 		ctx:            ctx,
 		cancelCtx:      cancelCtx,
@@ -89,8 +88,12 @@ func NewApp(comp *company.CompanyInfo, mine *miner.MinerWork, store *equipment.S
 	}
 	app.Company.SetStore(app.Equipment)
 
-	app.Miners = miner.NewMinerWork(app.Company)
 	app.mControlla = NewMiningController()
+	app.Miners.MinerCondition.PauseHandler = app.mControlla.pauseChan
+	app.Miners.MinerCondition.StartHandler = app.mControlla.startChan
+	app.Miners.MinerCondition.StopHandler = app.mControlla.stopChan
+	app.Miners.MinerCondition.WaitWEHand = app.mControlla.SendEnergyChan
 
+	go app.Miners.SignalDispatcher(app.writeCtx)
 	return app, nil
 }
