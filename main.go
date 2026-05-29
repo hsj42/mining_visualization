@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"modul/company"
+	"modul/dispatcher"
 	"modul/equipment"
 	"modul/miner"
 	"modul/server"
@@ -21,6 +22,12 @@ func main() {
 	cmd.Stdout = os.Stdout
 	cmd.Run()
 
+	ctx, cancelCtx := context.WithCancel(context.Background())
+	defer cancelCtx()
+
+	dispatcher := dispatcher.NewSignals()
+	go dispatcher.SignalDispatcher()
+
 	comp := company.NewCompanyInfo()
 	if comp == nil {
 		log.Println("undefined company package")
@@ -31,12 +38,12 @@ func main() {
 		log.Println("undefined equip package")
 		return
 	}
-	miner := miner.NewMinerWork(comp)
+	miner := miner.NewMinerWork(comp, dispatcher)
 	if miner == nil {
 		log.Println("undemined mine package")
 	}
 
-	app, err := server.NewApp(comp, miner, equip)
+	app, err := server.NewApp(comp, miner, equip, dispatcher, ctx)
 	if err != nil {
 		log.Println(err)
 		return
@@ -63,13 +70,16 @@ func main() {
 
 	<-quit
 	log.Println("shutdown signal received")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	cancelCtx()
+	log.Println("context cancelling, waiting graceful shutdown....")
 
 	app.Stop()
 
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer shutdownCancel()
+
 	log.Println("shutting down HTTP server...")
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Fatalf("server forced to shutdown")
 	}
 	log.Println("graceful shotduwn complete!")

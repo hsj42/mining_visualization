@@ -11,6 +11,7 @@ import (
 var (
 	ErrCreateCompany       = errors.New("failed to create company")
 	ErrCreateStore         = errors.New("failed to create store")
+	ErrCreateDispatcher    = errors.New("failed to create signal dispatcher")
 	ErrFailedMethod        = errors.New("failed request method")
 	ErrNilObject           = errors.New("failed, received empty object")
 	ErrZeroMiners          = errors.New("failed, you dont have miners for work")
@@ -45,6 +46,7 @@ var ErrorStatuses = map[error]int{
 	company.ErrZeroRemoveValue:      http.StatusBadRequest,
 	ErrCreateCompany:                http.StatusInternalServerError,
 	ErrCreateStore:                  http.StatusInternalServerError,
+	ErrCreateDispatcher:             http.StatusInternalServerError,
 	ErrFailedMethod:                 http.StatusMethodNotAllowed,
 	ErrNilObject:                    http.StatusNotFound,
 	ErrZeroMiners:                   http.StatusNotFound,

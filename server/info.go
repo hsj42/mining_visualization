@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"modul/company"
+	"modul/dispatcher"
 	"modul/equipment"
 	"modul/miner"
 	"sync"
@@ -10,39 +11,12 @@ import (
 	"time"
 )
 
-type MiningController struct {
-	mtx            sync.RWMutex
-	pauseChan      chan struct{}
-	startChan      chan struct{}
-	stopChan       chan struct{}
-	SendEnergyChan chan struct{}
-
-	//
-	minerWork      *miner.MinerWork
-	company        *company.CompanyInfo
-	EnergyReceived atomic.Bool
-}
-
-func NewMiningController() *MiningController {
-	return &MiningController{
-		mtx:            sync.RWMutex{},
-		pauseChan:      make(chan struct{}),
-		startChan:      make(chan struct{}),
-		stopChan:       make(chan struct{}),
-		SendEnergyChan: make(chan struct{}),
-		EnergyReceived: atomic.Bool{},
-	}
-}
-
 type App struct {
 	Company        *company.CompanyInfo
 	Miners         *miner.MinerWork
 	Equipment      *equipment.Store
-	mControlla     *MiningController
+	Signals        *dispatcher.Signals
 	ctx            context.Context
-	cancelCtx      context.CancelFunc
-	writeCtx       context.Context
-	writeCtxCancel context.CancelFunc
 	mtx            sync.RWMutex
 	mineMtx        sync.RWMutex
 	moreMtx        sync.RWMutex
@@ -60,11 +34,8 @@ type App struct {
 	miningCancel   context.CancelFunc
 }
 
-func NewApp(comp *company.CompanyInfo, mine *miner.MinerWork, store *equipment.Store) (*App, error) {
-	ctx, cancelCtx := context.WithCancel(context.Background())
+func NewApp(comp *company.CompanyInfo, mine *miner.MinerWork, store *equipment.Store, signal *dispatcher.Signals, mainCtx context.Context) (*App, error) {
 	app := &App{
-		ctx:            ctx,
-		cancelCtx:      cancelCtx,
 		mtx:            sync.RWMutex{},
 		mineMtx:        sync.RWMutex{},
 		moreMtx:        sync.RWMutex{},
@@ -78,6 +49,7 @@ func NewApp(comp *company.CompanyInfo, mine *miner.MinerWork, store *equipment.S
 		StartEnergy:    atomic.Bool{},
 		StartEnergyMtx: sync.RWMutex{},
 		once:           sync.Once{},
+		ctx:            mainCtx,
 	}
 
 	if app.Company = comp; app.Company == nil {
@@ -86,14 +58,14 @@ func NewApp(comp *company.CompanyInfo, mine *miner.MinerWork, store *equipment.S
 	if app.Equipment = store; app.Equipment == nil {
 		return nil, ErrCreateStore
 	}
+
+	if app.Signals = signal; app.Signals == nil {
+		return nil, ErrCreateDispatcher
+	}
+
 	app.Company.SetStore(app.Equipment)
 
-	app.mControlla = NewMiningController()
-	app.Miners.MinerCondition.PauseHandler = app.mControlla.pauseChan
-	app.Miners.MinerCondition.StartHandler = app.mControlla.startChan
-	app.Miners.MinerCondition.StopHandler = app.mControlla.stopChan
-	app.Miners.MinerCondition.WaitWEHand = app.mControlla.SendEnergyChan
+	app.Miners = miner.NewMinerWork(app.Company, app.Signals)
 
-	go app.Miners.SignalDispatcher(app.writeCtx)
 	return app, nil
 }

@@ -1,6 +1,7 @@
 package miner
 
 import (
+	"modul/dispatcher"
 	"modul/types"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ type MinerInfo struct {
 	WorkDelay   int64
 	TotalMined  atomic.Int64
 	CreateTime  time.Time
+	isRunning   atomic.Bool
 }
 
 func NewMiner(m types.MinerType) *MinerInfo {
@@ -36,44 +38,19 @@ func NewMiner(m types.MinerType) *MinerInfo {
 }
 
 type MinerCondition struct {
-	PauseHandler <-chan struct{}
-	StartHandler <-chan struct{}
-	StopHandler  <-chan struct{}
-	WaitWEHand   <-chan struct{} //эти каналы я принимаю из сигнала хендлеров и записываю в эти каналы
-
-	PauseMine      chan struct{}
-	StartMine      chan struct{}
-	StopMine       chan struct{}
-	WaitEnergyMine chan struct{}
-
-	IsPaused            atomic.Bool
-	IsStopped           atomic.Bool
-	IsDone              atomic.Bool
 	EnergyCheckInterval time.Duration
 	mtx                 sync.RWMutex
 	startOnce           sync.Once
-	checkMtx            sync.RWMutex
-
-	mu   sync.Mutex
-	cond *sync.Cond
+	Wg                  sync.WaitGroup
+	mu                  sync.Mutex
 }
 
 func NewMinerCondition() *MinerCondition {
-	mu := sync.Mutex{}
-	cond := sync.NewCond(&mu)
-
 	return &MinerCondition{
-		PauseMine:      make(chan struct{}),
-		StartMine:      make(chan struct{}),
-		StopMine:       make(chan struct{}),
-		WaitEnergyMine: make(chan struct{}, 100),
-		checkMtx:       sync.RWMutex{},
-		mtx:            sync.RWMutex{},
-		startOnce:      sync.Once{},
-		cond:           cond,
-		IsPaused:       atomic.Bool{},
-		IsStopped:      atomic.Bool{},
-		IsDone:         atomic.Bool{},
+		mtx:       sync.RWMutex{},
+		startOnce: sync.Once{},
+		mu:        sync.Mutex{},
+		Wg:        sync.WaitGroup{},
 	}
 }
 
@@ -82,23 +59,22 @@ type Company interface {
 	GetTotalEnergy() types.Energy
 	AddCoinToMinerStore(types.Coin)
 	SpendEnergy(types.Energy)
+	TrySpendEnergy(energy types.Energy) bool
+	AddEnergy(energy types.Energy)
 }
 
 type MinerWork struct {
-	company           Company
-	MinerCondition    *MinerCondition
-	mtx               sync.RWMutex
-	NeedEnergyFlag    atomic.Bool
-	coinTransferPoint chan types.Coin
+	signal         *dispatcher.Signals
+	company        Company
+	MinerCondition *MinerCondition
+	mtx            sync.RWMutex
 }
 
-func NewMinerWork(company Company) *MinerWork {
-	mw := &MinerWork{
-		company:           company,
-		MinerCondition:    NewMinerCondition(),
-		mtx:               sync.RWMutex{},
-		NeedEnergyFlag:    atomic.Bool{},
-		coinTransferPoint: make(chan types.Coin),
+func NewMinerWork(company Company, signal *dispatcher.Signals) *MinerWork {
+	return &MinerWork{
+		company:        company,
+		signal:         signal,
+		MinerCondition: NewMinerCondition(),
+		mtx:            sync.RWMutex{},
 	}
-	return mw
 }

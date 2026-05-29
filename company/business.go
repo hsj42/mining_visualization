@@ -30,17 +30,14 @@ func (q *CompanyInfo) GetTotalCoin() types.Coin {
 
 func (q *CompanyInfo) AddEnergy(energy types.Energy) {
 	q.TotalEnergy.Add(int64(energy))
-	log.Println("energy added")
 }
 
 func (q *CompanyInfo) SpendEnergy(energy types.Energy) {
 	q.TotalEnergy.Add(-int64(energy))
-	log.Println("energy spended")
 }
 
 func (q *CompanyInfo) AddCoin(coin types.Coin) {
 	q.TotalCoin.Add(int64(coin))
-	log.Println("coins added")
 }
 
 func (q *CompanyInfo) SpendCoin(coin types.Coin) {
@@ -92,6 +89,10 @@ func (q *CompanyInfo) GetMinEnergy() int64 {
 		}
 	}
 	return minEnergy
+}
+
+func (q *CompanyInfo) CheckEnergy() bool {
+	return q.GetMinEnergy() < int64(q.GetTotalEnergy())
 }
 
 func (q *CompanyInfo) RemoveAllMinersBytype(minerType types.MinerType) (int, error) {
@@ -162,4 +163,18 @@ func (q *CompanyInfo) GetMinersByType(minerType types.MinerType) int64 {
 	}
 
 	return miners
+}
+
+func (q *CompanyInfo) TrySpendEnergy(energy types.Energy) bool {
+	for {
+		current := q.TotalEnergy.Load()
+		if current < int64(energy) {
+			log.Printf("not enough energy: have %d, need %d", current, energy)
+			return false
+		}
+		if q.TotalEnergy.CompareAndSwap(current, current-int64(energy)) {
+			log.Printf("energy spent: %d, remaining: %d", energy, current-int64(energy))
+			return true
+		}
+	}
 }

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -50,7 +49,7 @@ func (a *App) HandleCreateMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Println(dto)
+	fmt.Printf("%v\n", dto)
 	w.WriteHeader(http.StatusCreated)
 	w.Write(b)
 
@@ -66,12 +65,6 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 	a.active.Store(true)
 	a.startTime = time.Now()
 
-	a.writeCtx, a.writeCtxCancel = context.WithCancel(a.ctx)
-	defer a.writeCtxCancel()
-
-	miningCtx, miningCancel := context.WithCancel(a.writeCtx)
-	a.miningCancel = miningCancel
-
 	if len(a.Company.GetAllMiner()) == 0 {
 		log.Println(ErrZeroMiners)
 		SendError(w, ErrZeroMiners, http.StatusNotFound)
@@ -79,8 +72,7 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 	}
 
 	miningResult, err := a.Miners.MinerPool(
-		miningCtx,
-	)
+		a.ctx)
 
 	if err != nil {
 		log.Println(err)
@@ -88,11 +80,18 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go func() {
-		for coin := range miningResult.CoinToBalance {
-			a.Company.AddCoin(coin)
-		}
-	}()
+	if miningResult != nil && miningResult.CoinToBalance != nil {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("recovered in coin processor: %v", r)
+				}
+			}()
+			for coin := range miningResult.CoinToBalance {
+				a.Company.AddCoin(coin)
+			}
+		}()
+	}
 
 	w.Header().Set("Content-type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -115,39 +114,91 @@ func (a *App) HandleRunMiners(w http.ResponseWriter, r *http.Request) {
 		StartTime:   a.startTime,
 	}, flusher)
 
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		pause, start, stop, needEnergy := a.Signals.GetChannels()
 		select {
 		case <-r.Context().Done():
 			log.Println("client disconnected")
 			a.SendEvent(w, "disconnect", "client disconnected", flusher)
-			return
-
-		case <-a.writeCtx.Done():
-			log.Println("write ctx canceling")
+			a.active.Store(false)
 			return
 
 		case <-a.ctx.Done():
 			log.Println("app ctx cancelling")
+			a.active.Store(false)
 			return
 
+		case <-stop:
+			a.SendEvent(w, "stop", "mining stopped, end work", flusher)
+			a.active.Store(false)
+			return
+
+		case <-pause:
+			if !a.pauseAndWait(w, r, flusher, start, stop) {
+				return
+			}
+
 		case <-ticker.C:
-			if a.Miners.MinerCondition.IsStopped.Load() {
+			if a.Signals.NeedEnergy.Load() {
+				a.active.Store(false)
+				a.SendEvent(w, "wait", "pause, need energy", flusher)
+				gotEnergy := false
+				for !gotEnergy {
+					select {
+					case <-needEnergy:
+						a.active.Store(true)
+						a.SendEvent(w, "purchase", "energy purchased, mining unpaused", flusher)
+						a.Signals.NeedEnergy.Store(false)
+						gotEnergy = true
+					case <-stop:
+						a.SendEvent(w, "stop", "mining stopped, end work", flusher)
+						return
+					case <-r.Context().Done():
+						log.Println("client disconnected")
+						a.SendEvent(w, "disconnect", "client disconnected", flusher)
+						a.active.Store(false)
+						return
+
+					case <-a.ctx.Done():
+						log.Println("app ctx cancelling")
+						a.active.Store(false)
+						return
+					case <-pause:
+						if !a.pauseAndWait(w, r, flusher, start, stop) {
+							return ////////////////////////////
+						}
+					}
+				}
+			}
+			///
+			if a.Equipment.GetStatuses() {
+				a.Signals.IsComplete.Store(true)
+				completeDto := MiningUpdateDto{
+					Message:     "Game completed! All equipment purchased",
+					TotalMiners: int64(len(a.Company.GetAllMiner())),
+					TotalCoin:   int64(a.Company.GetTotalCoin()),
+					TotalEnergy: int64(a.Company.GetTotalEnergy()),
+					StartTime:   a.startTime,
+					SessionTime: time.Since(a.startTime).String(),
+				}
+
+				log.Println(completeDto)
+				a.SendProgressEvent(w, "complete", completeDto, flusher)
 				return
+			}
+			dto := MiningUpdateDto{
+				Message:     "miners worked",
+				TotalMiners: int64(len(a.Company.GetAllMiner())),
+				TotalCoin:   int64(a.Company.GetTotalCoin()),
+				TotalEnergy: int64(a.Company.GetTotalEnergy()),
+				StartTime:   a.startTime,
+				SessionTime: time.Since(a.startTime).String(),
 			}
 
-			if !a.pauseSse(w, flusher, r.Context()) {
-				return
-			}
-
-			if !a.energyWaitSse(w, r.Context(), flusher) {
-				return
-			}
-
-			if !a.miningTickerProgress(w, flusher) {
-				return
-			}
+			log.Println(dto)
+			a.SendProgressEvent(w, "process", dto, flusher)
 		}
 	}
 }
@@ -219,13 +270,13 @@ func (a *App) HandlePauseMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.Miners.MinerCondition.IsPaused.Load() {
+	if a.Signals.IsPaused.Load() {
 		log.Println(ErrAlreadyPaused)
 		SendError(w, ErrAlreadyPaused, http.StatusConflict)
 		return
 	}
 
-	a.sendSignal(w, a.mControlla.pauseChan, "pause")
+	a.sendSignal(w, a.Signals.Pause, "pause")
 }
 
 func (a *App) HandleStartMiners(w http.ResponseWriter, r *http.Request) {
@@ -235,13 +286,13 @@ func (a *App) HandleStartMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !a.Miners.MinerCondition.IsPaused.Load() {
+	if !a.Signals.IsPaused.Load() {
 		log.Println(ErrAlreadyStart)
 		SendError(w, ErrAlreadyStart, http.StatusConflict)
 		return
 	}
 
-	a.sendSignal(w, a.mControlla.startChan, "start")
+	a.sendSignal(w, a.Signals.Start, "start")
 }
 
 func (a *App) HandleStopMiners(w http.ResponseWriter, r *http.Request) {
@@ -251,13 +302,13 @@ func (a *App) HandleStopMiners(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.Miners.MinerCondition.IsStopped.Load() {
+	if a.Signals.IsStopped.Load() {
 		log.Println(ErrAlreadyStopped)
 		SendError(w, ErrAlreadyStopped, http.StatusConflict)
 		return
 	}
 
-	a.sendSignal(w, a.mControlla.stopChan, "stop")
+	a.sendSignal(w, a.Signals.Stop, "stop")
 }
 
 func (a *App) HandleBuyEnergy(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +342,7 @@ func (a *App) HandleBuyEnergy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	select {
-	case a.mControlla.SendEnergyChan <- struct{}{}:
+	case a.Signals.EnergySignal <- struct{}{}:
 		log.Println("energy signal sent")
 		dto := BuyEnergyDto{
 			Message: "energy succesfully purchased",
@@ -478,6 +529,7 @@ func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {
 		SendError(w, ErrAlreadyMining, http.StatusConflict)
 		return
 	}
+	defer a.StartEnergy.Store(true)
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Connection", "Keep-alive")
@@ -492,13 +544,14 @@ func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ticker := time.NewTicker(1 * time.Second)
+	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
 	start := time.Now()
 	var addedEnergy int64
 
 	for i := 1; i <= 10; i++ {
+		pause, unpause, stop, _ := a.Signals.GetChannels()
 		select {
 		case <-r.Context().Done():
 			log.Println("client disconnected")
@@ -508,18 +561,21 @@ func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {
 		case <-a.ctx.Done():
 			return
 
+		case <-stop:
+			log.Println("mining stopped")
+			a.SendEvent(w, "stop", "passive mining stopped", flusher)
+			return
+
+		case <-pause:
+			if !a.pauseAndWait(w, r, flusher, unpause, stop) {
+				return
+			}
 		case <-ticker.C:
-			if a.Miners.MinerCondition.IsStopped.Load() {
-				return
-			}
-			if !a.pauseSse(w, flusher, r.Context()) {
-				return
-			}
 			addedEnergy += 300
 			a.Company.AddEnergy(types.Energy(addedEnergy))
 
 			dto := PassiveMiningRequest{
-				Message:     fmt.Sprintf("massive miner added %d energy", addedEnergy),
+				Message:     fmt.Sprintf("passive miner added %d energy", addedEnergy),
 				AddedEnergy: addedEnergy,
 				TotalEnergy: int64(a.Company.GetTotalEnergy()),
 				Iteration:   int64(i),
@@ -532,7 +588,6 @@ func (a *App) HandlestartEnergy(w http.ResponseWriter, r *http.Request) {
 				dto.Message = "last iteration before miner delete...."
 				dto.Worked = time.Since(start).String()
 				a.SendPassiveMiningRequest(w, "finish", dto, flusher)
-				return
 			}
 		}
 	}

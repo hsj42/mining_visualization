@@ -51,10 +51,10 @@ func (s *Store) GetStatuses() bool {
 
 	for _, v := range s.Items {
 		if !v.Status {
-			return true
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func (s *Store) GetPrice(title ItemType) (int64, error) {
